@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Margin Line AI — تحكم الاشتراكات</title>
+  <style>
+    * { box-sizing: border-box; font-family: Tahoma, Arial, sans-serif; }
+    body { margin: 0; background: #f4f5f7; color: #111927; padding: 14px; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .brand { font-size: 18px; font-weight: 800; }
+    .badge { background: #c8a97e; color: #111927; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 8px; }
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+    .kpi { background: #fff; border: 1px solid #dce2ea; border-radius: 12px; padding: 10px; }
+    .kpi .t { font-size: 12px; color: #526377; }
+    .kpi .v { font-size: 20px; font-weight: 800; margin-top: 4px; }
+    .controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+    input, select, button { padding: 10px 12px; border-radius: 10px; border: 1px solid #cbd4df; font-size: 14px; }
+    button { cursor: pointer; font-weight: 700; background: #1d2b3a; color: #fff; border: none; }
+    button.sec { background: #e2e7ee; color: #111927; }
+    button.gold { background: #c8a97e; color: #111927; }
+    button.danger { background: #fee2e2; color: #dc2626; }
+    button.ok { background: #dcfce7; color: #059669; }
+    .card { background: #fff; border: 1px solid #dce2ea; border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .muted { color: #526377; font-size: 12px; }
+    .hwid { font-family: monospace; direction: ltr; font-size: 12px; background: #f1f3f6; padding: 3px 6px; border-radius: 6px; display: inline-block; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .actions button { padding: 7px 10px; font-size: 12px; }
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: center; justify-content: center; padding: 14px; }
+    .modal.open { display: flex; }
+    .modal-box { background: #fff; width: 100%; max-width: 420px; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    #status { font-size: 12px; color: #526377; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div><span class="brand">Margin Line AI</span> <span class="badge">MOBILE</span></div>
+    <div style="display:flex; gap:6px;">
+      <button class="sec" onclick="loadData()">🔄 تحديث</button>
+      <button class="gold" onclick="openAddModal()">+ تفعيل</button>
+    </div>
+  </div>
+
+  <div id="status">جاري التحميل...</div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="t">إجمالي الأجهزة</div><div class="v" id="kTotal">0</div></div>
+    <div class="kpi"><div class="t">شغّال الآن</div><div class="v" id="kActive" style="color:#059669">0</div></div>
+    <div class="kpi"><div class="t">موقوف يدوياً</div><div class="v" id="kPaused" style="color:#d97706">0</div></div>
+    <div class="kpi"><div class="t">منتهي الصلاحية</div><div class="v" id="kExp" style="color:#dc2626">0</div></div>
+  </div>
+
+  <div class="controls">
+    <input id="searchInput" type="text" placeholder="بحث بالاسم، رقم الجهاز (HWID)، أو الهاتف..." oninput="render()" />
+    <select id="filterSelect" onchange="render()">
+      <option value="all">عرض الكل</option>
+      <option value="active">الشغّالة فقط</option>
+      <option value="paused">الموقوفة يدوياً</option>
+      <option value="soon">قريب الانتهاء (≤ 5 أيام)</option>
+      <option value="expired">المنتهية فقط</option>
+    </select>
+  </div>
+
+  <div id="list"></div>
+
+  <div class="modal" id="modal">
+    <div class="modal-box">
+      <h3 id="modalTitle" style="margin:0;">تفعيل / تجديد اشتراك</h3>
+      <input id="fName" type="text" placeholder="اسم العميل / المخبر" />
+      <input id="fPhone" type="text" placeholder="رقم الواتساب (+90...)" dir="ltr" />
+      <input id="fHwid" type="text" placeholder="رقم الجهاز (HWID)" dir="ltr" />
+      <input id="fDays" type="number" min="1" max="3650" value="30" placeholder="المدة بالأيام" />
+      <input id="fPrice" type="number" step="0.01" min="0" value="0" placeholder="المبلغ ($)" />
+      <input id="fNotes" type="text" placeholder="ملاحظات" />
+      <div style="display:flex; gap:8px; margin-top:6px;">
+        <button style="flex:2;" onclick="saveClient()">حفظ</button>
+        <button class="sec" style="flex:1;" onclick="closeModal()">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = "https://harvlnschsunsttbelqn.supabase.co";
+    const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhhcnZsbnNjaHN1bnN0dGJlbHFuIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5NTg3MDY5OSwiZXhwIjoyMTExNDQ2Njk5fQ.2fh3vdXVlh7UoGnAO48h56nF9MYfMGRGga54M6vFrAM";
+    const TABLE = "licenses";
+
+    let clients = [];
+    let editingId = null;
+
+    async function sbReq(method, path, body, extraHeaders = {}) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        method,
+        headers: {
+          "apikey": SUPABASE_KEY,
+          "Authorization": `Bearer ${SUPABASE_KEY}`,
+          "Content-Type": "application/json",
+          ...extraHeaders
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
+      const txt = await res.text();
+      return txt ? JSON.parse(txt) : null;
+    }
+
+    function daysRemaining(expIso) {
+      if (!expIso) return -999;
+      const today = new Date();
+      today.setHours(0,0,0,0);
+      const exp = new Date(expIso + "T00:00:00");
+      return Math.round((exp - today) / 86400000);
+    }
+
+    function calcExpiry(days) {
+      const d = new Date();
+      d.setDate(d.getDate() + Number(days || 30));
+      return d.toISOString().slice(0, 10);
+    }
+
+    async function loadData() {
+      document.getElementById("status").textContent = "جاري المزامنة مع Supabase...";
+      try {
+        clients = await sbReq("GET", `${TABLE}?select=*&order=expiry_date.asc,id.desc`) || [];
+        render();
+        document.getElementById("status").textContent = `✓ متصل — ${clients.length} جهاز مسجّل`;
+      } catch (e) {
+        document.getElementById("status").textContent = "خطأ في الاتصال: " + e.message;
+      }
+    }
+
+    function render() {
+      const q = document.getElementById("searchInput").value.trim().toLowerCase();
+      const flt = document.getElementById("filterSelect").value;
+
+      let active = 0, paused = 0, expired = 0;
+      const filtered = [];
+
+      for (const c of clients) {
+        const rem = daysRemaining(c.expiry_date);
+        const isOn = c.is_active !== false;
+        if (!isOn) paused++;
+        else if (rem < 0) expired++;
+        else active++;
+
+        if (flt === "active" && !(isOn && rem >= 0)) continue;
+        if (flt === "paused" && isOn) continue;
+        if (flt === "soon" && !(isOn && rem >= 0 && rem <= 5)) continue;
+        if (flt === "expired" && rem >= 0) continue;
+
+        if (q) {
+          const blob = `${c.name || ""} ${c.phone || ""} ${c.hwid || ""} ${c.notes || ""}`.toLowerCase();
+          if (!blob.includes(q)) continue;
+        }
+        filtered.push({ ...c, _rem: rem, _on: isOn });
+      }
+
+      document.getElementById("kTotal").textContent = clients.length;
+      document.getElementById("kActive").textContent = active;
+      document.getElementById("kPaused").textContent = paused;
+      document.getElementById("kExp").textContent = expired;
+
+      const listEl = document.getElementById("list");
+      listEl.innerHTML = filtered.map(c => {
+        let badge = "🟢 شغّال", remTxt = `باقي ${c._rem} يوم`;
+        if (!c._on) { badge = "⛔ موقوف يدوياً"; remTxt = `باقي ${Math.max(c._rem, 0)} يوم`; }
+        else if (c._rem < 0) { badge = "⚫ منتهي"; remTxt = `منتهي منذ ${Math.abs(c._rem)} يوم`; }
+        else if (c._rem <= 5) { badge = "🟠 قريب الانتهاء"; remTxt = c._rem === 0 ? "ينتهي اليوم!" : `باقي ${c._rem} أيام`; }
+
+        return `
+          <div class="card">
+            <div class="row">
+              <strong>${escapeHtml(c.name || "")}</strong>
+              <span>${badge}</span>
+            </div>
+            <div class="row muted">
+              <span>ينتهي: ${escapeHtml(c.expiry_date || "")} (${remTxt})</span>
+              <span>${escapeHtml(c.phone || "")}</span>
+            </div>
+            <div class="hwid">${escapeHtml(c.hwid || "")}</div>
+            ${c.notes ? `<div class="muted" style="margin-top:6px;">${escapeHtml(c.notes)}</div>` : ""}
+            <div class="actions">
+              <button class="${c._on ? "danger" : "ok"}" onclick="toggleActive(${c.id}, ${!c._on})">
+                ${c._on ? "⏸️ إيقاف" : "▶️ تشغيل"}
+              </button>
+              <button class="gold" onclick="quickRenew(${c.id}, 30)">+30 يوم</button>
+              <button class="sec" onclick="openEditModal(${c.id})">✏️ تعديل</button>
+              <button class="danger" onclick="delClient(${c.id})">🗑️ حذف</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+    }
+
+    async function toggleActive(id, nextState) {
+      await sbReq("PATCH", `${TABLE}?id=eq.${id}`, { is_active: nextState });
+      await loadData();
+    }
+
+    async function quickRenew(id, addDays) {
+      const c = clients.find(x => x.id === id);
+      if (!c) return;
+      const rem = daysRemaining(c.expiry_date);
+      const base = rem > 0 ? new Date(c.expiry_date + "T00:00:00") : new Date();
+      base.setDate(base.getDate() + addDays);
+      await sbReq("PATCH", `${TABLE}?id=eq.${id}`, {
+        expiry_date: base.toISOString().slice(0, 10),
+        is_active: true
+      });
+      await loadData();
+    }
+
+    async function delClient(id) {
+      if (!confirm("تأكيد حذف الجهاز نهائياً؟")) return;
+      await sbReq("DELETE", `${TABLE}?id=eq.${id}`);
+      await loadData();
+    }
+
+    function openAddModal() {
+      editingId = null;
+      document.getElementById("modalTitle").textContent = "تفعيل جهاز جديد";
+      document.getElementById("fName").value = "";
+      document.getElementById("fPhone").value = "";
+      document.getElementById("fHwid").value = "";
+      document.getElementById("fDays").value = "30";
+      document.getElementById("fPrice").value = "0";
+      document.getElementById("fNotes").value = "";
+      document.getElementById("modal").classList.add("open");
+    }
+
+    function openEditModal(id) {
+      const c = clients.find(x => x.id === id);
+      if (!c) return;
+      editingId = id;
+      document.getElementById("modalTitle").textContent = "تعديل اشتراك";
+      document.getElementById("fName").value = c.name || "";
+      document.getElementById("fPhone").value = c.phone || "";
+      document.getElementById("fHwid").value = c.hwid || "";
+      document.getElementById("fDays").value = String(Math.max(daysRemaining(c.expiry_date), 1));
+      document.getElementById("fPrice").value = String(c.price || 0);
+      document.getElementById("fNotes").value = c.notes || "";
+      document.getElementById("modal").classList.add("open");
+    }
+
+    function closeModal() {
+      document.getElementById("modal").classList.remove("open");
+    }
+
+    async function saveClient() {
+      const name = document.getElementById("fName").value.trim();
+      const hwid = document.getElementById("fHwid").value.trim().toUpperCase();
+      const days = Number(document.getElementById("fDays").value || 30);
+      if (!name || hwid.length < 6) {
+        alert("أدخل الاسم ورقم الجهاز (HWID) بشكل صحيح.");
+        return;
+      }
+      const payload = {
+        name,
+        phone: document.getElementById("fPhone").value.trim(),
+        hwid,
+        expiry_date: calcExpiry(days),
+        price: Number(document.getElementById("fPrice").value || 0),
+        notes: document.getElementById("fNotes").value.trim(),
+        is_active: true
+      };
+      if (editingId) {
+        await sbReq("PATCH", `${TABLE}?id=eq.${editingId}`, payload);
+      } else {
+        await sbReq("POST", `${TABLE}?on_conflict=hwid`, payload, {
+          "Prefer": "resolution=merge-duplicates,return=representation"
+        });
+      }
+      closeModal();
+      await loadData();
+    }
+
+    loadData();
+  </script>
+</body>
+</html>
